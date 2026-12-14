@@ -28,6 +28,8 @@ type Drag =
   | { kind: 'shape'; start: [number, number]; end: [number, number] };
 
 const SNAP_TOOLS = new Set(['highlight', 'underline', 'strike']);
+/** Where to put the caret when a text box opens for editing (by annotation id). */
+const pendingCaret = new Map<string, number>();
 const dpr = () => Math.min(window.devicePixelRatio || 1, 2.5);
 
 export const PageView = memo(function PageView({ page, index, zoom, current, numberLabel, hits, activeHit, onVisible }: Props) {
@@ -200,6 +202,17 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
     const annId = annEl?.dataset.ann;
     const handle = target.dataset.handle;
 
+    // Clicking an existing text box with a text tool edits it, caret where clicked.
+    if (annId && !handle && (tool === 'text' || tool === 'edit')) {
+      const a = anns.find((x) => x.id === annId);
+      if (a?.type === 'text') {
+        e.preventDefault();
+        pendingCaret.set(a.id, caretIndex(a, pt[0], pt[1]));
+        dispatch({ type: 'ui', patch: { selected: a.id, editing: a.id } });
+        return;
+      }
+    }
+
     if (tool === 'select' || (annId && (tool === 'text' || tool === 'note'))) {
       if (handle && selected) {
         const a = anns.find((x) => x.id === selected)!;
@@ -270,6 +283,7 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
           auto: true,
           minW: box.w + 2,
         };
+        pendingCaret.set(a.id, caretInItem(it, pt[0]));
         store.addAnn(a);
         dispatch({ type: 'ui', patch: { editing: a.id } });
         return;
@@ -429,7 +443,11 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
           onDoubleClick={(e) => {
             const id = (e.target as HTMLElement).closest('[data-ann]')?.getAttribute('data-ann');
             const a = anns.find((x) => x.id === id);
-            if (a?.type === 'text') dispatch({ type: 'ui', patch: { editing: a.id, selected: a.id } });
+            if (a?.type === 'text') {
+              const pt = local(e);
+              pendingCaret.set(a.id, caretIndex(a, pt[0], pt[1]));
+              dispatch({ type: 'ui', patch: { editing: a.id, selected: a.id } });
+            }
           }}
         >
           {tool === 'edit' &&
@@ -517,6 +535,57 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
     return <div className="draft" style={{ left: r.x, top: r.y, width: r.w, height: r.h, ...(tool === 'redact' ? { background: 'rgba(0,0,0,.6)' } : {}) }} />;
   }
 });
+
+/** Caret index for a click at x inside a PDF text item (uses real glyph widths). */
+function caretInItem(it: TextItem, x: number) {
+  const ctx = measureCanvas();
+  ctx.font = `${it.italic ? 'italic ' : ''}${it.bold ? 'bold ' : ''}100px ${CSS_FONT[it.font]}`;
+  const total = ctx.measureText(it.str).width || 1;
+  let best = it.str.length;
+  for (let i = 0; i <= it.str.length; i++) {
+    const edge = it.x + (it.w * ctx.measureText(it.str.slice(0, i)).width) / total;
+    if (edge >= x) {
+      const prev = i > 0 ? it.x + (it.w * ctx.measureText(it.str.slice(0, i - 1)).width) / total : edge;
+      best = x - prev < edge - x && i > 0 ? i - 1 : i;
+      break;
+    }
+  }
+  return best;
+}
+
+/** Caret index for a click inside one of our text boxes (handles wrapped lines). */
+function caretIndex(a: TextAnn, x: number, y: number) {
+  const ctx = measureCanvas();
+  ctx.font = `${a.italic ? 'italic ' : ''}${a.bold ? 'bold ' : ''}${a.size}px ${CSS_FONT[a.font]}`;
+  const lineNo = Math.max(0, Math.floor((y - a.y) / (a.size * 1.2)));
+  // Rebuild the visual lines the same way the browser wraps them (approximation).
+  const lines: { start: number; text: string }[] = [];
+  let offset = 0;
+  for (const para of a.text.split('\n')) {
+    let start = 0;
+    let line = '';
+    const words = para.split(/(?<=\s)/);
+    for (const w of words) {
+      if (line && ctx.measureText(line + w).width > a.w) {
+        lines.push({ start: offset + start, text: line });
+        start += line.length;
+        line = '';
+      }
+      line += w;
+    }
+    lines.push({ start: offset + start, text: line });
+    offset += para.length + 1;
+  }
+  const ln = lines[Math.min(lineNo, lines.length - 1)];
+  const lw = ctx.measureText(ln.text).width;
+  const x0 = a.align === 'center' ? a.x + (a.w - lw) / 2 : a.align === 'right' ? a.x + a.w - lw : a.x;
+  let i = 0;
+  while (i < ln.text.length && x0 + ctx.measureText(ln.text.slice(0, i + 1)).width - ctx.measureText(ln.text[i]).width / 2 < x) i++;
+  return ln.start + i;
+}
+
+let mc: CanvasRenderingContext2D | null = null;
+const measureCanvas = () => (mc ??= document.createElement('canvas').getContext('2d')!);
 
 function constrain(a: [number, number], b: [number, number], tool: string): [number, number] {
   const dx = b[0] - a[0];
@@ -629,8 +698,9 @@ function TextView({ a, editing }: { a: TextAnn; editing: boolean }) {
       before.current = state.doc;
       const ta = taRef.current!;
       ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-      if (a.minW) ta.select();
+      const at = pendingCaret.get(a.id) ?? ta.value.length;
+      pendingCaret.delete(a.id);
+      ta.setSelectionRange(at, at);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
