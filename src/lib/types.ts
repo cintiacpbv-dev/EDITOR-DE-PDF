@@ -38,6 +38,8 @@ export interface PageRef {
   rotation: number;
   box: Box;
   ocr?: OcrResult;
+  /** Embedded images the user detached (moved/deleted): hidden from the page. */
+  removedImages?: { op: number; rect: [number, number, number, number] }[];
 }
 
 export type FontFamily = 'sans' | 'serif' | 'mono';
@@ -121,6 +123,8 @@ export interface ImageAnn extends AnnBase {
   h: number;
   src: string; // data URL (png/jpeg)
   signature?: boolean;
+  /** Came from an image already inside the PDF. */
+  fromPdf?: boolean;
 }
 
 export interface NoteAnn extends AnnBase {

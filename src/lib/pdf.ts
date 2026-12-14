@@ -8,7 +8,6 @@ import {
   PDFRadioGroup,
   PDFTextField,
 } from 'pdf-lib';
-import type { PDFPageProxy } from 'pdfjs-dist';
 import type { FormField, PageRef, Source } from './types';
 import { norm, uid } from './geometry';
 
@@ -130,18 +129,11 @@ export function countChars(src: Source, index: number): Promise<number> {
 
 /* ---------------- rendering ---------------- */
 
-export async function renderToCanvas(
-  page: PDFPageProxy,
-  canvas: HTMLCanvasElement,
-  scale: number,
-  rot: number,
-) {
-  const vp = page.getViewport({ scale, rotation: rot });
-  canvas.width = Math.ceil(vp.width);
-  canvas.height = Math.ceil(vp.height);
-  const task = page.render({ canvas, viewport: vp, annotationMode: pdfjs.AnnotationMode.ENABLE });
-  await task.promise;
-  return task;
+/** pdf.js filter that skips the images the user moved off their original spot. */
+export function hiddenOpsFilter(p: PageRef) {
+  if (!p.removedImages?.length) return undefined;
+  const hidden = new Set(p.removedImages.map((r) => r.op));
+  return (i: number) => !hidden.has(i);
 }
 
 /** Renders a page (source or blank) to a new canvas. */
@@ -158,7 +150,10 @@ export async function renderPage(src: Source | undefined, p: PageRef, scale: num
     return canvas;
   }
   const page = await src.pdf.getPage(p.index + 1);
-  await renderToCanvas(page, canvas, scale, rot);
+  const vp = page.getViewport({ scale, rotation: rot });
+  canvas.width = Math.ceil(vp.width);
+  canvas.height = Math.ceil(vp.height);
+  await page.render({ canvas, viewport: vp, operationsFilter: hiddenOpsFilter(p) }).promise;
   return canvas;
 }
 

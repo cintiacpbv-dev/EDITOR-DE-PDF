@@ -37,6 +37,7 @@ import type {
 } from './types';
 import { dispSize, dispToPdf, displayToPdfMatrix, totalRot } from './geometry';
 import { pdfjs } from './pdf';
+import { removeImages } from './images';
 
 export function hexToRgb(hex: string) {
   const h = hex.replace('#', '');
@@ -210,10 +211,16 @@ export async function buildPdf(
     const anns = state.annotations.filter((a) => a.pageId === p.id);
     const label = numbers.get(p.id);
     const wm = state.settings.watermark;
-    if (!anns.length && !label && !wm.enabled && !p.ocr) continue;
+    const removed = p.removedImages?.map((r) => r.rect) ?? [];
+    if (!anns.length && !label && !wm.enabled && !p.ocr && !removed.length) continue;
 
     // Isolate the original content so its graphics state can't leak into ours.
     if (p.sourceId) isolateContent(out, page);
+
+    // Images the user moved or deleted: drop them from the page (or cover them).
+    for (const [x0, y0, x1, y1] of removeImages(out, page, removed)) {
+      page.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, color: rgb(1, 1, 1) });
+    }
 
     if (p.ocr && p.ocr.lines.length) await drawOcrText(page, p, fonts);
 
@@ -364,7 +371,7 @@ async function drawAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, Hd
             width: r.w,
             height: r.h,
             color: hexToRgb(a.color),
-            opacity: 0.85,
+            // Multiply keeps the text fully dark on top of the colour (like a real marker).
             blendMode: BlendMode.Multiply,
           });
         } else {

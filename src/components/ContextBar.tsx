@@ -95,7 +95,7 @@ export function ContextBar({ a, zoom, pageW }: { a: Annotation; zoom: number; pa
       body = <Swatches value={a.color} colors={['#FFD84D', '#A6F2A2', '#9BD9FF', '#FFB3D1']} onChange={(c) => c && set({ color: c })} />;
       break;
     case 'image':
-      body = <span className="field-label" style={{ padding: '0 6px' }}>{a.signature ? 'Firma' : 'Imagen'} · Mayús para deformar</span>;
+      body = <span className="field-label" style={{ padding: '0 6px' }}>{a.signature ? 'Firma' : a.fromPdf ? 'Imagen del documento' : 'Imagen'} · Mayús para deformar</span>;
       break;
   }
 

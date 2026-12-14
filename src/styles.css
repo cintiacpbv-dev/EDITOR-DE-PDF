@@ -241,8 +241,13 @@ kbd {
 }
 .ann.redact { background: repeating-linear-gradient(45deg, #111 0 6px, #2a2a2a 6px 12px); }
 .textitem { position: absolute; border-radius: 2px; }
+.pdf-image { position: absolute; cursor: move; border-radius: 2px; transition: background .12s, outline-color .12s; outline: 1px dashed transparent; }
+.pdf-image:hover { outline-color: rgba(47, 91, 255, 0.75); background: rgba(47, 91, 255, 0.06); }
+.pdf-image.busy { outline-color: var(--sel); background: rgba(47, 91, 255, 0.12); cursor: progress; }
 .layer.tool-edit .textitem:hover { background: rgba(47, 91, 255, 0.1); outline: 1px solid rgba(47, 91, 255, 0.55); }
-.search-hit { position: absolute; background: rgba(255, 91, 46, 0.28); outline: 1px solid rgba(255, 91, 46, 0.7); border-radius: 2px; pointer-events: none; }
+.hl-layer { pointer-events: none; mix-blend-mode: multiply; }
+.search-hit { position: absolute; background: #ffd3c2; border-radius: 1.5px; pointer-events: none; }
+.search-hit.on { background: #ff9d78; }
 .draft { position: absolute; border: 1px dashed var(--sel); background: rgba(47, 91, 255, 0.06); pointer-events: none; }
 
 .sel-frame { position: absolute; pointer-events: none; outline: 1.5px solid var(--sel); outline-offset: 2px; border-radius: 2px; }

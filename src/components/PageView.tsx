@@ -3,7 +3,8 @@ import { MessageSquareText } from 'lucide-react';
 import { useStore } from '../store';
 import type { Annotation, FormField, PageRef, Rect, TextAnn } from '../lib/types';
 import { bounds, dispSize, intersects, pdfToDisp, resize, totalRot, translate, uid } from '../lib/geometry';
-import { getTextItems, type TextItem } from '../lib/pdf';
+import { getTextItems, hiddenOpsFilter, type TextItem } from '../lib/pdf';
+import { extractImage, getPageImages, type PdfImage } from '../lib/images';
 import { arrowHead, BASELINE, CSS_FONT, inkPath } from '../lib/export';
 import { measureLines, sampleColors, snapSelection } from '../lib/smart';
 import { ContextBar } from './ContextBar';
@@ -21,7 +22,7 @@ interface Props {
 }
 
 type Drag =
-  | { kind: 'move'; id: string; start: [number, number]; orig: Annotation; before: unknown }
+  | { kind: 'move'; id: string; start: [number, number]; orig: Annotation; before: unknown | null }
   | { kind: 'resize'; id: string; handle: string; start: [number, number]; orig: Annotation; box: Rect; before: unknown }
   | { kind: 'draw'; points: [number, number][] }
   | { kind: 'shape'; start: [number, number]; end: [number, number] };
@@ -45,6 +46,9 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
   const [items, setItems] = useState<TextItem[] | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const renderScale = useRef(1);
+  const hiddenKey = page.removedImages?.map((r) => r.op).join(',') ?? '';
+  const [pdfImages, setPdfImages] = useState<PdfImage[]>([]);
+  const [detaching, setDetaching] = useState<number | null>(null);
 
   /* ---------- visibility ---------- */
   useEffect(() => {
@@ -90,7 +94,7 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
         const vp = p.getViewport({ scale, rotation: rot });
         off.width = Math.ceil(vp.width);
         off.height = Math.ceil(vp.height);
-        task = p.render({ canvas: off, viewport: vp });
+        task = p.render({ canvas: off, viewport: vp, operationsFilter: hiddenOpsFilter(page) });
         await task.promise;
         if (cancelled) return;
         canvas.width = off.width;
@@ -108,18 +112,74 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
       task?.cancel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, zoom, rot, src, page.index, W, H]);
+  }, [visible, zoom, rot, src, page.index, W, H, hiddenKey]);
 
   /* ---------- text items for smart tools ---------- */
-  const needText = tool === 'edit' || SNAP_TOOLS.has(tool);
+  // Text positions are preloaded for visible pages so smart tools work instantly.
   useEffect(() => {
-    if (!needText || !src || !visible) return;
+    if (!src || !visible) return;
     let alive = true;
     getTextItems(src, page.index, rot).then((it) => alive && setItems(it));
     return () => {
       alive = false;
     };
-  }, [needText, src, page.index, rot, visible]);
+  }, [src, page.index, rot, visible]);
+
+  /* ---------- embedded images (select & move them) ---------- */
+  useEffect(() => {
+    if (tool !== 'select' || !src || !visible) return;
+    let alive = true;
+    getPageImages(src, page.index).then((imgs) => alive && setPdfImages(imgs));
+    return () => {
+      alive = false;
+    };
+  }, [tool, src, page.index, visible]);
+  const liveImages = pdfImages.filter((im) => !page.removedImages?.some((r) => r.op === im.op));
+
+  async function detachImage(img: PdfImage, e: React.PointerEvent) {
+    if (!src || detaching !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const down = local(e);
+    let last = down;
+    let released = false;
+    const mv = (ev: PointerEvent) => (last = local(ev));
+    const upEarly = () => (released = true);
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', upEarly);
+    setDetaching(img.op);
+    try {
+      const url = await extractImage(src, page.index, img, rot);
+      const a1 = pdfToDisp(page.box, rot, img.rect[0], img.rect[1]);
+      const a2 = pdfToDisp(page.box, rot, img.rect[2], img.rect[3]);
+      const base: Annotation = {
+        id: uid(),
+        pageId: page.id,
+        type: 'image',
+        x: Math.min(a1[0], a2[0]),
+        y: Math.min(a1[1], a2[1]),
+        w: Math.abs(a1[0] - a2[0]),
+        h: Math.abs(a1[1] - a2[1]),
+        src: url,
+        fromPdf: true,
+      };
+      const placed = translate(base, last[0] - down[0], last[1] - down[1]);
+      store.commit((d) => ({
+        ...d,
+        pages: d.pages.map((p) => (p.id === page.id ? { ...p, removedImages: [...(p.removedImages ?? []), { op: img.op, rect: img.rect }] } : p)),
+        annotations: [...d.annotations, placed],
+      }));
+      dispatch({ type: 'ui', patch: { selected: base.id, editing: null } });
+      if (!released) startDrag(e, { kind: 'move', id: base.id, start: down, orig: base, before: null });
+    } catch (err) {
+      console.error(err);
+      store.toast('No se pudo separar esta imagen', 'err');
+    } finally {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', upEarly);
+      setDetaching(null);
+    }
+  }
 
   const anns = state.doc.annotations.filter((a) => a.pageId === page.id);
   const fields = src ? formFields.filter((f) => f.sourceId === src.id && f.pageIndex === page.index) : [];
@@ -284,7 +344,7 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
       setDrag(null);
       if (!cur) return;
       if (cur.kind === 'move' || cur.kind === 'resize') {
-        dispatch({ type: 'checkpoint', before: cur.before as never });
+        if (cur.before) dispatch({ type: 'checkpoint', before: cur.before as never });
       } else if (cur.kind === 'draw') finishInk(cur.points);
       else finishShape(cur.start, cur.end);
     };
@@ -298,11 +358,12 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
     store.addAnn({ id: uid(), pageId: page.id, type: 'ink', points, stroke: style.color, width: style.width, opacity: 1 }, false);
   }
 
-  function finishShape(a: [number, number], b: [number, number]) {
+  async function finishShape(a: [number, number], b: [number, number]) {
     const r = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
     const id = uid();
     if (SNAP_TOOLS.has(tool)) {
-      const rects = snapSelection(items || [], a, b) ?? (r.w > 3 && r.h > 3 ? [r] : null);
+      const textItems = items ?? (src ? await getTextItems(src, page.index, rot) : []);
+      const rects = snapSelection(textItems, a, b) ?? (r.w > 3 && r.h > 3 ? [r] : null);
       if (!rects) return;
       store.addAnn(
         {
@@ -348,6 +409,18 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
       <div className={`page ${current ? 'current' : ''}`} style={{ width: W * zoom, height: H * zoom }}>
         {!rendered && <div className="skeleton" />}
         <canvas ref={canvasRef} className="pdf" />
+        {/* Highlights blend with the page (multiply) so the text stays crisp on top. */}
+        <div className="layer hl-layer" style={{ width: W, height: H, transform: `scale(${zoom})` }}>
+          {anns.map((a) =>
+            a.type === 'highlight' && a.style === 'highlight'
+              ? a.rects.map((r, i) => <div key={a.id + i} style={{ position: 'absolute', left: r.x, top: r.y, width: r.w, height: r.h, background: a.color }} />)
+              : null,
+          )}
+          {hits?.map((r, i) => (
+            <div key={'h' + i} className={`search-hit ${i === activeHit ? 'on' : ''}`} style={{ left: r.x - 0.5, top: r.y, width: r.w + 1, height: r.h }} />
+          ))}
+          {draft && SNAP_TOOLS.has(tool) && <Draft start={draft.start} end={draft.end} />}
+        </div>
         <div
           ref={layerRef}
           className={`layer tool-${tool}`}
@@ -369,6 +442,21 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
 
           {state.doc.settings.watermark.enabled && <WatermarkPreview W={W} H={H} />}
 
+          {tool === 'select' &&
+            liveImages.map((im) => {
+              const a1 = pdfToDisp(page.box, rot, im.rect[0], im.rect[1]);
+              const a2 = pdfToDisp(page.box, rot, im.rect[2], im.rect[3]);
+              return (
+                <div
+                  key={'img' + im.op}
+                  className={`pdf-image ${detaching === im.op ? 'busy' : ''}`}
+                  style={{ left: Math.min(a1[0], a2[0]), top: Math.min(a1[1], a2[1]), width: Math.abs(a1[0] - a2[0]), height: Math.abs(a1[1] - a2[1]) }}
+                  title="Imagen del documento: arrástrala para moverla"
+                  onPointerDown={(e) => e.button === 0 && detachImage(im, e)}
+                />
+              );
+            })}
+
           {anns.map((a) => (
             <AnnView key={a.id} a={a} W={W} H={H} editing={editing === a.id} zoom={zoom} />
           ))}
@@ -379,16 +467,13 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
 
           {numberLabel && <NumberPreview label={numberLabel} W={W} H={H} />}
 
-          {hits?.map((r, i) => (
-            <div key={'h' + i} className="search-hit" style={{ left: r.x - 1, top: r.y - 1, width: r.w + 2, height: r.h + 2, ...(i === activeHit ? { background: 'rgba(255,91,46,.55)' } : {}) }} />
-          ))}
 
           {drag?.kind === 'draw' && (
             <svg className="ann-svg" width={W} height={H}>
               <path d={inkPath(drag.points)} fill="none" stroke={style.color} strokeWidth={style.width} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           )}
-          {draft && <Draft start={draft.start} end={draft.end} />}
+          {draft && !SNAP_TOOLS.has(tool) && <Draft start={draft.start} end={draft.end} />}
 
           {sel && editing !== sel.id && sel.type !== 'note' && !drag && <Selection a={sel} zoom={zoom} />}
         </div>
@@ -424,7 +509,7 @@ export const PageView = memo(function PageView({ page, index, zoom, current, num
         return (
           <>
             {rects.map((q, i) => (
-              <div key={i} style={{ position: 'absolute', left: q.x, top: q.y, width: q.w, height: q.h, background: tool === 'highlight' ? style.highlight : 'rgba(47,91,255,.15)', mixBlendMode: 'multiply', pointerEvents: 'none' }} />
+              <div key={i} style={{ position: 'absolute', left: q.x, top: q.y, width: q.w, height: q.h, background: tool === 'highlight' ? style.highlight : '#D6E0FF' }} />
             ))}
           </>
         );
@@ -476,9 +561,8 @@ function AnnView({ a, W, H, editing, zoom }: { a: Annotation; W: number; H: numb
                 top: a.style === 'highlight' ? r.y : a.style === 'underline' ? r.y + r.h - Math.max(1, r.h * 0.07) - 0.5 : r.y + r.h * 0.55 - Math.max(1, r.h * 0.07) / 2,
                 width: r.w,
                 height: a.style === 'highlight' ? r.h : Math.max(1, r.h * 0.07),
-                background: a.color,
-                mixBlendMode: a.style === 'highlight' ? 'multiply' : undefined,
-                opacity: a.style === 'highlight' ? 0.85 : 1,
+                // The visible colour of a highlight lives in the blended layer below.
+                background: a.style === 'highlight' ? 'transparent' : a.color,
               }}
             />
           ))}
