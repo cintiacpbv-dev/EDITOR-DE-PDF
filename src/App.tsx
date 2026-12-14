@@ -235,8 +235,8 @@ function Editor() {
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      const typing = t.closest('input, textarea, select, [contenteditable]');
+      const t = e.target;
+      const typing = t instanceof Element && t.closest('input, textarea, select, [contenteditable]');
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (mod && k === 'k') {
@@ -343,8 +343,8 @@ function Editor() {
   /* ---------------- paste: images & copied annotations ---------------- */
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest('input, textarea')) return;
+      const t = e.target;
+      if (t instanceof Element && t.closest('input, textarea')) return;
       const file = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'));
       if (file) {
         e.preventDefault();
@@ -443,7 +443,7 @@ function Editor() {
           }}
           title="Cerrar documento"
         >
-          <i>Folio</i>
+          <span className="brand-name">MI PDF</span>
           <span className="dot" />
         </div>
         <input

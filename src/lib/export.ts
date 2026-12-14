@@ -187,7 +187,14 @@ export async function buildPdf(
     let d = libDocs.get(id);
     if (!d) {
       d = await PDFDocument.load(sources.get(id)!.bytes, { ignoreEncryption: true, updateMetadata: false });
-      fillForm(d, formFields.filter((f) => f.sourceId === id), state.formValues);
+      // Drawings on a page with form fields would end up under the field boxes
+      // (viewers paint widgets on top), so such forms are flattened too.
+      const fieldPages = new Set(formFields.filter((f) => f.sourceId === id).map((f) => f.pageIndex));
+      const drawnOver = state.annotations.some((a) => {
+        const pg = state.pages.find((x) => x.id === a.pageId);
+        return pg?.sourceId === id && fieldPages.has(pg.index);
+      });
+      fillForm(d, formFields.filter((f) => f.sourceId === id), state.formValues, drawnOver);
       libDocs.set(id, d);
     }
     return d;
@@ -239,8 +246,8 @@ export async function buildPdf(
   }
 
   out.setTitle(opts.title || 'Documento');
-  out.setProducer('Folio · editor de PDF');
-  out.setCreator('Folio');
+  out.setProducer('MI PDF · editor de PDF');
+  out.setCreator('MI PDF');
   out.setModificationDate(new Date());
 
   let bytes = await out.save({ useObjectStreams: true });
@@ -255,10 +262,10 @@ function isolateContent(doc: PDFDocument, page: PDFPage) {
   page.node.wrapContentStreams(start, end);
 }
 
-function fillForm(doc: PDFDocument, fields: FormField[], values: DocState['formValues']) {
+function fillForm(doc: PDFDocument, fields: FormField[], values: DocState['formValues'], force = false) {
   if (!fields.length) return;
   const touched = fields.filter((f) => values[f.id] !== undefined || (f.kind === 'radio' && values[`${f.sourceId}:${f.name}`] !== undefined));
-  if (!touched.length) return;
+  if (!touched.length && !force) return;
   try {
     const form = doc.getForm();
     for (const f of touched) {
@@ -493,7 +500,7 @@ function addNote(doc: PDFDocument, page: PDFPage, p: PageRef, a: Extract<Annotat
     Subtype: 'Text',
     Rect: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)],
     Contents: PDFHexString.fromText(a.text || ''),
-    T: PDFHexString.fromText('Folio'),
+    T: PDFHexString.fromText('MI PDF'),
     Name: 'Comment',
     C: [c.red, c.green, c.blue],
     F: 4,
@@ -580,7 +587,7 @@ export async function rasterizePages(
     canvas.width = canvas.height = 0;
     onProgress?.(i + 1, total);
   }
-  out.setProducer('Folio · editor de PDF');
+  out.setProducer('MI PDF · editor de PDF');
   const info = srcDoc.getTitle();
   if (info) out.setTitle(info);
   await pdf.loadingTask.destroy();

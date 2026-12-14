@@ -1,11 +1,11 @@
-# Folio · editor de PDF
+# MI PDF · editor de PDF
 
 Editor de PDF web, minimalista y en español. Todo el procesamiento ocurre en el navegador: los documentos nunca se suben a un servidor y no hace falta base de datos.
 
 ## Qué puede hacer
 
 **Editar y anotar**
-- **Editar texto existente**: haz clic en cualquier línea del PDF y reescríbela. Folio detecta el tamaño, la familia tipográfica, el color del texto y el color del papel para que el cambio se integre.
+- **Editar texto existente**: haz clic en cualquier línea del PDF y reescríbela. MI PDF detecta el tamaño, la familia tipográfica, el color del texto y el color del papel para que el cambio se integre.
 - **Mover imágenes del PDF**: con la herramienta Seleccionar, las imágenes que ya trae el documento se pueden arrastrar, redimensionar o borrar. Al descargar, la imagen original se elimina del archivo (no solo se tapa).
 - Añadir texto, resaltar / subrayar / tachar (el resaltado se ajusta letra a letra al texto y queda por debajo de él, como un marcador real), dibujo a mano alzada, rectángulos, elipses, líneas, flechas, notas adhesivas (se exportan como comentarios PDF reales), imágenes (también pegando con Ctrl+V).
 - **Firmar**: dibujar, escribir o subir una foto (el fondo blanco se elimina automáticamente). Las firmas se recuerdan en el navegador.

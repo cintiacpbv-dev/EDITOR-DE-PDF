@@ -45,9 +45,9 @@ export function Landing() {
     >
       <nav className="landing-nav">
         <div className="brand">
-          <i>Folio</i>
+          <span className="brand-name">MI PDF</span>
           <span className="dot" />
-          <small>editor de PDF</small>
+          <small>editor de PDF en línea</small>
         </div>
         <span style={{ color: 'var(--muted)', fontSize: 13 }}>
           Atajo para todo: <kbd>Ctrl</kbd> <kbd>K</kbd>

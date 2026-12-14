@@ -59,6 +59,16 @@ export function getPageImages(src: Source, index: number): Promise<PdfImage[]> {
 async function detect(src: Source, index: number): Promise<PdfImage[]> {
   const page = await src.pdf.getPage(index + 1);
   const ops = await page.getOperatorList();
+  // Soft-mask groups (transparency defined in the graphics state) must run whole.
+  const keep = new Set<number>();
+  let smaskDepth = 0;
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i];
+    const g = (ops.argsArray[i] as { smask?: unknown }[] | null)?.[0];
+    if (fn === OPS.beginGroup && (smaskDepth > 0 || g?.smask)) smaskDepth++;
+    if (smaskDepth > 0) keep.add(i);
+    if (fn === OPS.endGroup && smaskDepth > 0) smaskDepth--;
+  }
   const [vx0, vy0, vx1, vy1] = page.view;
   const pageArea = (vx1 - vx0) * (vy1 - vy0);
   const out: PdfImage[] = [];
@@ -104,12 +114,25 @@ export async function extractImage(src: Source, index: number, img: PdfImage, ro
   canvas.width = Math.ceil(vp.width);
   canvas.height = Math.ceil(vp.height);
   const ops = await page.getOperatorList();
+  // Soft-mask groups (transparency defined in the graphics state) must run whole.
+  const keep = new Set<number>();
+  let smaskDepth = 0;
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i];
+    const g = (ops.argsArray[i] as { smask?: unknown }[] | null)?.[0];
+    if (fn === OPS.beginGroup && (smaskDepth > 0 || g?.smask)) smaskDepth++;
+    if (smaskDepth > 0) keep.add(i);
+    if (fn === OPS.endGroup && smaskDepth > 0) smaskDepth--;
+  }
+  // Our own context keeps the alpha channel (pdf.js would create an opaque one).
+  const ctx = canvas.getContext('2d', { alpha: true, willReadFrequently: true })!;
   await page.render({
     canvas,
+    canvasContext: ctx,
     viewport: vp,
     background: 'rgba(0,0,0,0)',
     annotationMode: pdfjs.AnnotationMode.DISABLE,
-    operationsFilter: (i: number) => i === img.op || STATE_OPS.has(ops.fnArray[i]),
+    operationsFilter: (i: number) => i === img.op || keep.has(i) || STATE_OPS.has(ops.fnArray[i]),
   }).promise;
   const [ax, ay] = vp.convertToViewportPoint(x0, y0);
   const [bx, by] = vp.convertToViewportPoint(x1, y1);
