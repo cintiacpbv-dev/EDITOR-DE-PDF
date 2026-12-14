@@ -1,5 +1,45 @@
 import type { TextItem } from './pdf';
-import type { Rect } from './types';
+import type { FontFamily, Rect } from './types';
+import { CSS_FONT } from './export';
+
+/* ---------------- precise character positions ---------------- */
+
+const edgeCache = new Map<string, number[]>();
+
+/**
+ * Cumulative x position (0..1 of the item width) of every character boundary,
+ * measured with real font metrics instead of assuming equal-width letters.
+ */
+function charEdges(str: string, font: FontFamily = 'sans', bold = false, italic = false): number[] {
+  const key = `${font}${bold ? 'b' : ''}${italic ? 'i' : ''}|${str}`;
+  let e = edgeCache.get(key);
+  if (e) return e;
+  const n = str.length;
+  e = new Array(n + 1).fill(0);
+  if (measureCtx) {
+    measureCtx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}100px ${CSS_FONT[font]}`;
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      acc += measureCtx.measureText(str[i]).width;
+      e[i + 1] = acc;
+    }
+    const total = acc || 1;
+    for (let i = 0; i <= n; i++) e[i] /= total;
+  } else for (let i = 0; i <= n; i++) e[i] = i / (n || 1);
+  if (edgeCache.size > 5000) edgeCache.clear();
+  edgeCache.set(key, e);
+  return e;
+}
+
+type Measured = { str: string; x: number; w: number; font?: FontFamily; bold?: boolean; italic?: boolean };
+const edgeX = (it: Measured, i: number) => it.x + it.w * charEdges(it.str, it.font, it.bold, it.italic)[i];
+/** Index of the character under x. */
+function charAt(it: Measured, x: number) {
+  const e = charEdges(it.str, it.font, it.bold, it.italic);
+  const f = (x - it.x) / (it.w || 1);
+  for (let i = 0; i < it.str.length; i++) if (f < e[i + 1]) return i;
+  return it.str.length - 1;
+}
 
 /** Samples a canvas region and returns [background, foreground] colours as hex. */
 export function sampleColors(canvas: HTMLCanvasElement, r: Rect, scale: number): [string, string] {
@@ -71,11 +111,8 @@ export function groupLines(items: TextItem[]): Line[] {
 
 /** x position of a character boundary near `x` inside the item. */
 function snapX(it: TextItem, x: number, mode: 'floor' | 'ceil') {
-  const n = it.str.length || 1;
-  const cw = it.w / n;
-  const k = (x - it.x) / cw;
-  const i = Math.max(0, Math.min(n, mode === 'floor' ? Math.floor(k) : Math.ceil(k)));
-  return it.x + i * cw;
+  const i = charAt(it, x);
+  return edgeX(it, mode === 'floor' ? i : i + 1);
 }
 
 /**
@@ -103,13 +140,13 @@ export function snapSelection(items: TextItem[], a: [number, number], b: [number
     const it = items.find((t) => a[0] >= t.x && a[0] <= t.x + t.w && a[1] >= t.y && a[1] <= t.y + t.h);
     if (!it) return null;
     const n = it.str.length || 1;
-    const cw = it.w / n;
-    const ci = Math.min(n - 1, Math.max(0, Math.floor((a[0] - it.x) / cw)));
+    const ci = charAt(it, a[0]);
     let s = ci;
     let e = ci;
     while (s > 0 && /\S/.test(it.str[s - 1])) s--;
     while (e < n - 1 && /\S/.test(it.str[e + 1])) e++;
-    return [{ x: it.x + s * cw, y: it.y, w: (e - s + 1) * cw, h: it.h }];
+    const x0 = edgeX(it, s);
+    return [{ x: x0, y: it.y, w: edgeX(it, e + 1) - x0, h: it.h }];
   }
   let l1 = lineAt(a[1]);
   let l2 = lineAt(b[1]);
@@ -142,7 +179,7 @@ export function snapSelection(items: TextItem[], a: [number, number], b: [number
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** Finds occurrences of `q` inside text items / OCR lines and returns their rectangles. */
-export function findInItems(items: { str: string; x: number; y: number; w: number; h: number }[], q: string): Rect[] {
+export function findInItems(items: (Measured & { y: number; h: number })[], q: string): Rect[] {
   const needle = fold(q.trim());
   if (!needle) return [];
   const out: Rect[] = [];
@@ -150,8 +187,8 @@ export function findInItems(items: { str: string; x: number; y: number; w: numbe
     const hay = fold(it.str);
     let i = hay.indexOf(needle);
     while (i >= 0) {
-      const cw = it.w / (hay.length || 1);
-      out.push({ x: it.x + i * cw, y: it.y, w: needle.length * cw, h: it.h });
+      const x0 = edgeX(it, i);
+      out.push({ x: x0, y: it.y, w: edgeX(it, Math.min(it.str.length, i + needle.length)) - x0, h: it.h });
       i = hay.indexOf(needle, i + needle.length);
     }
   }

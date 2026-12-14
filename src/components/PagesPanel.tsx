@@ -12,7 +12,7 @@ const thumbCache = new Map<string, string>();
 
 const Thumb = memo(function Thumb({ page, src }: { page: PageRef; src?: Source }) {
   const rot = totalRot(page);
-  const key = `${page.sourceId}:${page.index}:${rot}:${page.box.join(',')}`;
+  const key = `${page.sourceId}:${page.index}:${rot}:${page.box.join(',')}:${page.removedImages?.map((r) => r.op).join('-') ?? ''}`;
   const [url, setUrl] = useState(thumbCache.get(key));
   const ref = useRef<HTMLDivElement>(null);
   const { w, h } = dispSize(page);
